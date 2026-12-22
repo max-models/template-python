@@ -1,0 +1,7 @@
+#!/bin/sh
+# Global pre-commit hook: git copies it into every new clone (init.templateDir).
+# Kept in max-models/todo, with an identical copy in the Python package template: update both together.
+# The ID makes `pre-commit install` replace this copy; without it both hooks would run.
+# ID: 138fd403232d2ddd5efb44317e38bf03
+[ -f .pre-commit-config.yaml ] || exit 0
+exec pre-commit run

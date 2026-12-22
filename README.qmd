@@ -73,6 +73,16 @@ make lint     # ruff check, ruff format --check, pyright
 make test     # pytest with coverage
 ```
 
+`git-template/hooks/pre-commit` is an optional global hook that runs pre-commit in every new clone
+that configures it, without `pre-commit install`:
+
+```bash
+git config --global init.templateDir "$PWD/git-template"
+```
+
+It is a copy of the one in [max-models/todo](https://github.com/max-models/todo): update both
+together to keep it up to date.
+
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/); see
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
