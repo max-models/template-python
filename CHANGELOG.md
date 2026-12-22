@@ -12,6 +12,7 @@ format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `git-template/`: an optional global pre-commit hook, a copy of the one in max-models/todo.
 - Opt-in scope-profiler regions, as in plasmacoll, wellbalanced and patchwork: `_profiling.py`
   with the package's tag (`template_python`, renamed by `setup_project.sh`), registered on
   import, and an example region on `main`. Off unless the application enables the tag (e.g.
