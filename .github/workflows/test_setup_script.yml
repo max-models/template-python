@@ -55,6 +55,18 @@ jobs:
             exit 1
           fi
 
+          # Check that the shared workflows are called in the template, not copied
+          for shared in static_analysis pre_commit_autoupdate; do
+            if ! grep -q "uses: max-models/template-python/.github/workflows/shared_${shared}.yml@devel" ".github/workflows/${shared}.yml"; then
+              echo "Error: ${shared}.yml does not call the shared workflow"
+              exit 1
+            fi
+          done
+          if ls .github/workflows/shared_*.yml 2>/dev/null; then
+            echo "Error: the shared workflows were copied"
+            exit 1
+          fi
+
           echo "✓ All checks passed!"
 
       - name: Install project with new name

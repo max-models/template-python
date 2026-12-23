@@ -1,0 +1,167 @@
+name: Shared static analysis
+
+# The static analysis of every max-models repo, called by its static_analysis.yml. Each hook of the
+# repo's .pre-commit-config.yaml runs in a job of its own, named after the hook, at the version
+# pinned there, so CI and a local commit check the same. The small file checks of
+# pre-commit-hooks share the job "file-checks". Also, each in its own job where the repo has it:
+#   pyright  [tool.pyright] in pyproject.toml
+#   ty       [tool.ty] in pyproject.toml
+#   readme   a readme-check target in the Makefile (README.md rendered from README.qmd)
+
+on:
+  workflow_call:
+    inputs:
+      skip-hooks:
+        description: Hooks that another job of the repo runs, separated by spaces
+        type: string
+        default: ""
+      apt-packages:
+        description: Ubuntu packages needed to install the project for the type checks
+        type: string
+        default: ""
+      cmake-args:
+        description: CMAKE_ARGS for the dependencies built from source
+        type: string
+        default: ""
+      cache-suffix:
+        description: Suffix of the uv cache of the type checks
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  # A PR to main or a push to main (the release) uses PyPI versions only; devel uses the
+  # devel branches from [tool.uv.sources].
+  UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
+
+jobs:
+  list:
+    name: list the checks
+    runs-on: ubuntu-latest
+    outputs:
+      hooks: ${{ steps.list.outputs.hooks }}
+      types: ${{ steps.list.outputs.types }}
+      readme: ${{ steps.list.outputs.readme }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - name: Read the hooks and the type checkers
+        id: list
+        env:
+          SKIP_HOOKS: ${{ inputs.skip-hooks }}
+        run: |
+          uv run --no-project --with pyyaml python - <<'PY' | tee -a "$GITHUB_OUTPUT"
+          import json, os, tomllib
+          from pathlib import Path
+
+          import yaml
+
+          skip = os.environ["SKIP_HOOKS"].split()
+          files, jobs = [], []
+          for repo in yaml.safe_load(Path(".pre-commit-config.yaml").read_text())["repos"]:
+              hooks = [hook["id"] for hook in repo["hooks"] if hook["id"] not in skip]
+              if repo["repo"].endswith("/pre-commit-hooks"):
+                  files += hooks
+              else:
+                  jobs += [{"name": hook, "hooks": hook} for hook in hooks]
+          if files:
+              jobs.insert(0, {"name": "file-checks", "hooks": " ".join(files)})
+          project = Path("pyproject.toml")
+          tools = tomllib.loads(project.read_text()).get("tool", {}) if project.exists() else {}
+          makefile = Path("Makefile")
+          readme = makefile.exists() and "\nreadme-check:" in makefile.read_text()
+          print("hooks=" + json.dumps(jobs))
+          print("types=" + json.dumps([tool for tool in ("pyright", "ty") if tool in tools]))
+          print("readme=" + json.dumps(readme))
+          PY
+
+  hook:
+    name: ${{ matrix.check.name }}
+    needs: list
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.list.outputs.hooks) }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ matrix.check.name }}-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Run ${{ matrix.check.name }}
+        env:
+          HOOKS: ${{ matrix.check.hooks }}
+        run: |
+          status=0
+          for hook in $HOOKS; do
+            uvx pre-commit run "$hook" --all-files --show-diff-on-failure --color always || status=1
+          done
+          exit $status
+
+  types:
+    name: ${{ matrix.tool }}
+    needs: list
+    if: needs.list.outputs.types != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.list.outputs.types) }}
+    env:
+      CMAKE_ARGS: ${{ inputs.cmake-args }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-suffix: ${{ inputs.cache-suffix }}
+
+      - name: Install the system packages
+        if: inputs.apt-packages != ''
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: sudo apt-get update && sudo apt-get install -y $PACKAGES
+
+      - name: Install project
+        run: uv sync --extra dev
+
+      - name: Type check
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: |
+          case "$TOOL" in
+            pyright) uv run pyright src/ ;;
+            ty) uv run ty check --output-format github ;;
+          esac
+
+  readme:
+    name: readme
+    needs: list
+    if: needs.list.outputs.readme == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # some READMEs run code cells through uv
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Set up Quarto
+        uses: quarto-dev/quarto-actions/setup@v2
+
+      - name: Check that README.md is rendered from README.qmd
+        run: make readme-check
