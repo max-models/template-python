@@ -1,0 +1,51 @@
+name: Shared pre-commit autoupdate
+
+# Called weekly by the pre_commit_autoupdate.yml of every max-models repo. In the Python template
+# it bumps the hook revisions; in the other repos it copies the template's hooks (everything above
+# the marker line of .pre-commit-config.yaml) and bumps only the repo's own hooks below the marker.
+
+on:
+  workflow_call:
+
+jobs:
+  autoupdate:
+    name: autoupdate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Update the hook revisions
+        if: github.repository == 'max-models/template-python'
+        run: uvx pre-commit autoupdate
+
+      - name: Copy the hooks of the template
+        if: github.repository != 'max-models/template-python'
+        run: |
+          config=.pre-commit-config.yaml
+          marker='^  # --- hooks of this repo only ---$'
+          if ! grep -q -e "$marker" "$config"; then
+            echo "::error file=$config::the marker line '  # --- hooks of this repo only ---' is missing"
+            exit 1
+          fi
+          sed "1,/$marker/d" "$config" > "$RUNNER_TEMP/own.yaml"
+          curl -fsSL "https://raw.githubusercontent.com/max-models/template-python/devel/$config" \
+            | sed "/$marker/q" > "$RUNNER_TEMP/shared.yaml"
+          grep -q -e "$marker" "$RUNNER_TEMP/shared.yaml"
+          cat "$RUNNER_TEMP/shared.yaml" "$RUNNER_TEMP/own.yaml" > "$config"
+          sed -n 's/^  - repo: \(https.*\)$/\1/p' "$RUNNER_TEMP/own.yaml" | while read -r repo; do
+            uvx pre-commit autoupdate --repo "$repo"
+          done
+
+      - name: Open a pull request
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: pre-commit-autoupdate
+          title: "chore: update pre-commit hooks"
+          commit-message: "chore: update pre-commit hooks"
+          body: The hook versions of the Python template, the same in every repo.
+          labels: dependencies
