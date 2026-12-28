@@ -113,7 +113,12 @@ jobs:
       - name: Read the system
         id: system
         if: inputs.level != 'full' && inputs.kernel-cache != ''
-        run: echo "release=$(uname -r)" | tee -a "$GITHUB_OUTPUT"
+        env:
+          LIGHT_ENV: ${{ inputs.light-env }}
+        run: |
+          echo "release=$(uname -r)" | tee -a "$GITHUB_OUTPUT"
+          # other compiler flags: other builds
+          echo "env=$(echo "$LIGHT_ENV" | sha256sum | cut -c1-8)" | tee -a "$GITHUB_OUTPUT"
 
       - name: Keep the compiled kernels
         if: inputs.level != 'full' && inputs.kernel-cache != ''
@@ -121,10 +126,10 @@ jobs:
         with:
           path: ${{ inputs.kernel-cache }}
           # all sources: a new test moves others to another shard, with the kernels they need
-          key: kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ steps.system.outputs.release }}-${{ hashFiles('src/**', 'uv.lock') }}
+          key: kernels-${{ steps.system.outputs.env }}-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ steps.system.outputs.release }}-${{ hashFiles('src/**', 'uv.lock') }}
           restore-keys: |
-            kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ steps.system.outputs.release }}-
-            kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-
+            kernels-${{ steps.system.outputs.env }}-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ steps.system.outputs.release }}-
+            kernels-${{ steps.system.outputs.env }}-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-
 
       - name: Set the variables of light runs
         if: inputs.level != 'full' && inputs.light-env != ''
