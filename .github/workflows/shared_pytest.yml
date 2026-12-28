@@ -48,8 +48,9 @@ on:
         default: "[1]"
       kernel-cache:
         description: >-
-          The directories with the compiled kernels, one per line, which light runs keep. Their
-          names have to depend on the source and the flags of a kernel
+          The directories with the compiled kernels, one per line, which light runs keep on
+          runners with any processor. The names in them have to depend on the source and the flags
+          of a kernel, and on the processor where the flags do (-march=native), as cunumpy's do
         type: string
         default: ""
       pytest-args:
@@ -102,21 +103,22 @@ jobs:
           EXTRA: ${{ inputs.extra }}
         run: uv sync --extra "$EXTRA"
 
-      # -march=native: the kernels of one processor do not run on every other
-      - name: Read the processor
-        id: cpu
+      # part of the names of Pyccel's builds: a new runner image compiles them again
+      - name: Read the system
+        id: system
         if: inputs.level != 'full' && inputs.kernel-cache != ''
-        run: |
-          model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs '[:alnum:]\n' '-')
-          echo "model=$model" | tee -a "$GITHUB_OUTPUT"
+        run: echo "release=$(uname -r)" | tee -a "$GITHUB_OUTPUT"
 
       - name: Keep the compiled kernels
         if: inputs.level != 'full' && inputs.kernel-cache != ''
         uses: actions/cache@v4
         with:
           path: ${{ inputs.kernel-cache }}
-          key: kernels-${{ steps.cpu.outputs.model }}-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ hashFiles('src/**/kernels/**', 'uv.lock') }}
-          restore-keys: kernels-${{ steps.cpu.outputs.model }}-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-
+          # all sources: a new test moves others to another shard, with the kernels they need
+          key: kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ steps.system.outputs.release }}-${{ hashFiles('src/**', 'uv.lock') }}
+          restore-keys: |
+            kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ steps.system.outputs.release }}-
+            kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-
 
       - name: Run the fast tests
         if: inputs.level != 'full'

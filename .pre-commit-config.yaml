@@ -1,5 +1,5 @@
-# The same hooks at the same versions in every max-models repo, for commits and for CI (one job per
-# hook). Change them in the Python template only: the weekly "Pre-commit autoupdate" copies
+# The same hooks at the same versions in every max-models repo, for commits and for CI (one job for all
+# of them). Change them in the Python template only: the weekly "Pre-commit autoupdate" copies
 # everything above the marker line to the other repos. A repo's own hooks go below the marker.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
