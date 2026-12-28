@@ -53,6 +53,12 @@ on:
           of a kernel, and on the processor where the flags do (-march=native), as cunumpy's do
         type: string
         default: ""
+      light-env:
+        description: >-
+          Environment variables of the light runs, one NAME=value per line, such as compiler flags
+          whose builds run on any processor: those of -march=native are compiled again on each model
+        type: string
+        default: ""
       pytest-args:
         description: More arguments of pytest
         type: string
@@ -119,6 +125,12 @@ jobs:
           restore-keys: |
             kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ steps.system.outputs.release }}-
             kernels-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-
+
+      - name: Set the variables of light runs
+        if: inputs.level != 'full' && inputs.light-env != ''
+        env:
+          LIGHT_ENV: ${{ inputs.light-env }}
+        run: echo "$LIGHT_ENV" >> "$GITHUB_ENV"
 
       - name: Run the fast tests
         if: inputs.level != 'full'
