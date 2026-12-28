@@ -1,0 +1,83 @@
+name: Shared test plan
+
+# How much of the tests this run needs, for the test workflows of every max-models repo:
+#   light  a pull request into devel (or stacked on one) or a push to devel: the fast tests
+#   full   a pull request into main, a push to main, a scheduled or a manual run: everything
+#   none   a scheduled run of a commit that already passed a scheduled run
+#
+# The caller grants actions: read, to look up the earlier scheduled runs.
+
+on:
+  workflow_call:
+    inputs:
+      paths:
+        description: >-
+          Files (git pathspecs, separated by spaces) that an expensive job tests; the output
+          "touched" tells whether the run has to test them
+        type: string
+        default: ""
+    outputs:
+      level:
+        description: light, full or none
+        value: ${{ jobs.plan.outputs.level }}
+      touched:
+        description: >-
+          "true" if a pull request changes one of the paths, and on every full run
+        value: ${{ jobs.plan.outputs.touched }}
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      level: ${{ steps.plan.outputs.level }}
+      touched: ${{ steps.plan.outputs.touched }}
+    steps:
+      - uses: actions/checkout@v7
+        if: inputs.paths != '' && github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2 # the merge commit and its parents: HEAD^1 is the base branch
+
+      - name: Choose the level
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          # the branch that a pull request goes into, else the branch of the run
+          BRANCH: ${{ github.base_ref || github.ref_name }}
+          # owner/repo/.github/workflows/<file>@<ref> of the calling workflow
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          PATHS: ${{ inputs.paths }}
+        run: |
+          level=light
+          case "$EVENT" in
+            pull_request | push)
+              case "$BRANCH" in main | master) level=full ;; esac
+              ;;
+            schedule)
+              level=full
+              file=${WORKFLOW_REF%@*}
+              passed=$(gh api --method GET \
+                "repos/$GITHUB_REPOSITORY/actions/workflows/${file##*/}/runs" \
+                -f event=schedule -f status=success -f head_sha="$GITHUB_SHA" \
+                --jq .total_count) || passed=0
+              if [ "$passed" -gt 0 ]; then
+                level=none
+                echo "$GITHUB_SHA already passed a scheduled run" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              ;;
+            *) level=full ;;
+          esac
+
+          touched=false
+          if [ "$level" = full ]; then
+            touched=true
+          elif [ "$EVENT" = pull_request ] && [ -n "$PATHS" ]; then
+            set -f # git expands the pathspecs, not the shell
+            git diff --quiet HEAD^1 HEAD -- $PATHS || touched=true
+          fi
+          { echo "level=$level"; echo "touched=$touched"; } | tee -a "$GITHUB_OUTPUT"

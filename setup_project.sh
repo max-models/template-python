@@ -65,7 +65,7 @@ replace "source = \[ \"${PACKAGE}\" \]" "source = [ \"${APPNAME_UNDERSCORE}\" ]"
 replace "pythonPackage: '${PACKAGE}'," "pythonPackage: '${APPNAME_UNDERSCORE}',"
 
 # 4. Call the shared workflows in the template instead of the copies here
-for workflow in .github/workflows/static_analysis.yml .github/workflows/pre_commit_autoupdate.yml; do
+for workflow in .github/workflows/{static_analysis,pre_commit_autoupdate,test_pytest}.yml; do
   sed -i.bak -E 's#uses: \./(\.github/workflows/shared_[a-z_]+\.yml)#uses: max-models/template-python/\1@devel#' "$workflow"
   rm -f "${workflow}.bak"
 done
@@ -79,7 +79,7 @@ echo "  Replaced 'template-python' → '${APPNAME}'"
 echo "  Replaced 'template_python' → '${APPNAME_UNDERSCORE}'"
 echo "  Moved src/${PACKAGE} → src/${APPNAME_UNDERSCORE}"
 echo "  Updated the imports, entry point, docs and API reference"
-echo "  Pointed the static analysis and the pre-commit autoupdate at the shared workflows"
+echo "  Pointed the static analysis, the tests and the pre-commit autoupdate at the shared workflows"
 echo "  Removed .github/workflows/test_setup_script.yml"
 echo
 echo "Next: update the GitHub links in pyproject.toml and docs/astro.config.mjs (repo:),"
