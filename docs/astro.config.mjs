@@ -33,6 +33,7 @@ export default defineDocs({
 			label: 'Development',
 			items: [
 				{ label: 'Building the docs', slug: 'development/docs' },
+				{ label: 'Testing', slug: 'development/testing' },
 				{ label: 'Publishing', slug: 'development/publishing' },
 			],
 		},

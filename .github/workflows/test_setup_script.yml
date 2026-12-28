@@ -60,6 +60,10 @@ jobs:
               exit 1
             fi
           done
+          if grep -rn "uses: \./" .github/workflows; then
+            echo "Error: a workflow still calls a shared workflow of the template by its local path"
+            exit 1
+          fi
           if ls .github/workflows/shared_*.yml 2>/dev/null; then
             echo "Error: the shared workflows were copied"
             exit 1

@@ -1,0 +1,89 @@
+name: Shared failure issue
+
+# Keeps one open issue per workflow that fails outside of pull requests, where nobody looks: the
+# first failure opens it, later ones comment on it and the next success closes it. The last job
+# of a workflow calls it:
+#
+#   report:
+#     if: always() && github.event_name != 'pull_request'
+#     needs: [every, other, job]
+#     permissions:
+#       actions: read
+#       issues: write
+#     uses: max-models/template-python/.github/workflows/shared_failure_issue.yml@devel
+#     with:
+#       results: ${{ toJSON(needs) }}
+#
+# Only runs on the default branch count. A workflow whose runs differ in what they test calls it
+# for the complete ones only, or an incomplete success closes the issue of a complete failure.
+
+on:
+  workflow_call:
+    inputs:
+      results:
+        description: toJSON(needs) of the calling job
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  issues: write
+
+jobs:
+  issue:
+    name: issue
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    # two runs that fail together must not open an issue each
+    concurrency:
+      group: failure-issue-${{ github.workflow }}
+      cancel-in-progress: false
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ inputs.results }}
+          EVENT: ${{ github.event_name }}
+          WORKFLOW: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          has() { jq -e --arg result "$1" 'any(.[]; .result == $result)' <<< "$RESULTS" > /dev/null; }
+          if has failure; then
+            failed=true
+          elif has cancelled; then
+            # a job over its time limit counts as cancelled, and so does a push run that a newer
+            # push replaced: only the first is a failure
+            if [ "$EVENT" != schedule ]; then echo "cancelled: nothing to report"; exit 0; fi
+            failed=true
+          else
+            failed=false
+          fi
+
+          title="CI: $WORKFLOW fails on $GITHUB_REF_NAME"
+          number=$(gh issue list --state open --label ci-failure --limit 100 --json number,title \
+            | jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
+
+          if [ "$failed" = false ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Passed again at $GITHUB_SHA: $RUN_URL"
+            fi
+            exit 0
+          fi
+
+          {
+            echo "[$WORKFLOW]($RUN_URL) ($EVENT) failed at $GITHUB_SHA."
+            echo
+            gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion | IN("failure", "cancelled", "timed_out"))
+                | "- [\(.name)](\(.html_url)): \(([.steps[] | select(.conclusion == "failure") | .name] | first) // .conclusion)"'
+          } > body.md
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            printf '\nThis issue is closed by the next run that passes.\n' >> body.md
+            gh label create ci-failure --color B60205 \
+              --description "A workflow fails outside of pull requests" --force
+            gh issue create --title "$title" --label ci-failure --body-file body.md
+          fi
