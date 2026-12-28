@@ -2,8 +2,9 @@ name: Shared pytest
 
 # The serial tests of every max-models repo, called by its test_pytest.yml:
 #   light  the newest Python, without the tests marked "slow" and without coverage; the oldest
-#          Python only imports the package and collects the tests
-#   full   every test on every Python, with coverage
+#          Python only imports the package and collects the tests. With "shards" the tests are split
+#          over several jobs, and with "kernel-cache" the compiled kernels stay between the runs
+#   full   every test on every Python, with coverage, and every kernel compiled again
 # Both run on all cores of the runner with pytest-xdist, which the test extra of the repo has to
 # list. The level comes from shared_plan.yml.
 
@@ -40,6 +41,17 @@ on:
           installed, half of what the runner has
         type: string
         default: logical
+      shards:
+        description: >-
+          The jobs that a light run splits its tests over, as a JSON array of 1 to n
+        type: string
+        default: "[1]"
+      kernel-cache:
+        description: >-
+          The directories with the compiled kernels, one per line, which light runs keep. Their
+          names have to depend on the source and the flags of a kernel
+        type: string
+        default: ""
       pytest-args:
         description: More arguments of pytest
         type: string
@@ -61,13 +73,14 @@ env:
 
 jobs:
   pytest:
-    name: pytest (${{ matrix.python-version }})
+    name: pytest (${{ matrix.python-version }}${{ inputs.level != 'full' && inputs.shards != '[1]' && format(', {0}', matrix.shard) || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         python-version: ${{ fromJSON(inputs.level == 'full' && inputs.python-versions || format('["{0}"]', inputs.newest-python)) }}
+        shard: ${{ fromJSON(inputs.level == 'full' && '[1]' || inputs.shards) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -89,12 +102,31 @@ jobs:
           EXTRA: ${{ inputs.extra }}
         run: uv sync --extra "$EXTRA"
 
+      # -march=native: the kernels of one processor do not run on every other
+      - name: Read the processor
+        id: cpu
+        if: inputs.level != 'full' && inputs.kernel-cache != ''
+        run: |
+          model=$(lscpu | sed -n 's/^Model name: *//p' | tr -cs '[:alnum:]\n' '-')
+          echo "model=$model" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Keep the compiled kernels
+        if: inputs.level != 'full' && inputs.kernel-cache != ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ inputs.kernel-cache }}
+          key: kernels-${{ steps.cpu.outputs.model }}-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-${{ hashFiles('src/**/kernels/**', 'uv.lock') }}
+          restore-keys: kernels-${{ steps.cpu.outputs.model }}-${{ matrix.python-version }}-${{ strategy.job-total }}-${{ matrix.shard }}-
+
       - name: Run the fast tests
         if: inputs.level != 'full'
         env:
           WORKERS: ${{ inputs.workers }}
           ARGS: ${{ inputs.pytest-args }}
-        run: uv run pytest -n "$WORKERS" -m "not slow" --durations=20 $ARGS
+          # a light run has one Python, so its jobs are the shards; least_duration deals the tests
+          # out one by one, so the slow tests of one file do not end in the same shard
+          SPLIT: ${{ strategy.job-total > 1 && format('--splits {0} --group {1} --splitting-algorithm least_duration', strategy.job-total, matrix.shard) || '' }}
+        run: uv run --with pytest-split pytest -n "$WORKERS" -m "not slow" --durations=20 $SPLIT $ARGS
 
       - name: Run all tests with coverage
         if: inputs.level == 'full'
