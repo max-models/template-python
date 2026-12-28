@@ -1,9 +1,9 @@
 name: Shared static analysis
 
-# The static analysis of every max-models repo, called by its static_analysis.yml. Each hook of the
-# repo's .pre-commit-config.yaml runs in a job of its own, named after the hook, at the version
-# pinned there, so CI and a local commit check the same. The small file checks of
-# pre-commit-hooks share the job "file-checks". Also, each in its own job where the repo has it:
+# The static analysis of every max-models repo, called by its static_analysis.yml. One job runs all
+# hooks of the repo's .pre-commit-config.yaml, at the versions pinned there, so CI and a local
+# commit check the same. Each takes seconds: a job per hook waits longer for a runner than it runs.
+# Also, each in its own job where the repo has it:
 #   pyright  [tool.pyright] in pyproject.toml
 #   ty       [tool.ty] in pyproject.toml
 #   readme   a readme-check target in the Makefile (README.md rendered from README.qmd)
@@ -37,11 +37,10 @@ env:
   UV_NO_SOURCES: ${{ (github.base_ref || github.ref_name) == 'main' }}
 
 jobs:
-  list:
-    name: list the checks
+  hooks:
+    name: hooks
     runs-on: ubuntu-latest
     outputs:
-      hooks: ${{ steps.list.outputs.hooks }}
       types: ${{ steps.list.outputs.types }}
       readme: ${{ steps.list.outputs.readme }}
     steps:
@@ -51,75 +50,43 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Read the hooks and the type checkers
+      # first, so that a hook that fails does not skip the other jobs
+      - name: Read which other checks the repo has
         id: list
-        env:
-          SKIP_HOOKS: ${{ inputs.skip-hooks }}
         run: |
-          uv run --no-project --with pyyaml python - <<'PY' | tee -a "$GITHUB_OUTPUT"
-          import json, os, tomllib
+          uv run --no-project python - <<'PY' | tee -a "$GITHUB_OUTPUT"
+          import json, tomllib
           from pathlib import Path
 
-          import yaml
-
-          skip = os.environ["SKIP_HOOKS"].split()
-          files, jobs = [], []
-          for repo in yaml.safe_load(Path(".pre-commit-config.yaml").read_text())["repos"]:
-              hooks = [hook["id"] for hook in repo["hooks"] if hook["id"] not in skip]
-              if repo["repo"].endswith("/pre-commit-hooks"):
-                  files += hooks
-              else:
-                  jobs += [{"name": hook, "hooks": hook} for hook in hooks]
-          if files:
-              jobs.insert(0, {"name": "file-checks", "hooks": " ".join(files)})
           project = Path("pyproject.toml")
           tools = tomllib.loads(project.read_text()).get("tool", {}) if project.exists() else {}
           makefile = Path("Makefile")
           readme = makefile.exists() and "\nreadme-check:" in makefile.read_text()
-          print("hooks=" + json.dumps(jobs))
           print("types=" + json.dumps([tool for tool in ("pyright", "ty") if tool in tools]))
           print("readme=" + json.dumps(readme))
           PY
 
-  hook:
-    name: ${{ matrix.check.name }}
-    needs: list
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        check: ${{ fromJSON(needs.list.outputs.hooks) }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v7
-        with:
-          python-version: "3.12"
-
       - uses: actions/cache@v4
         with:
           path: ~/.cache/pre-commit
-          key: pre-commit-${{ matrix.check.name }}-${{ hashFiles('.pre-commit-config.yaml') }}
+          key: pre-commit-hooks-${{ hashFiles('.pre-commit-config.yaml') }}
 
-      - name: Run ${{ matrix.check.name }}
+      - name: Run the hooks
         env:
-          HOOKS: ${{ matrix.check.hooks }}
+          SKIP_HOOKS: ${{ inputs.skip-hooks }}
         run: |
-          status=0
-          for hook in $HOOKS; do
-            uvx pre-commit run "$hook" --all-files --show-diff-on-failure --color always || status=1
-          done
-          exit $status
+          SKIP=$(echo $SKIP_HOOKS | tr ' ' ',') \
+            uvx pre-commit run --all-files --show-diff-on-failure --color always
 
   types:
     name: ${{ matrix.tool }}
-    needs: list
-    if: needs.list.outputs.types != '[]'
+    needs: hooks
+    if: ${{ !cancelled() && needs.hooks.outputs.types && needs.hooks.outputs.types != '[]' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        tool: ${{ fromJSON(needs.list.outputs.types) }}
+        tool: ${{ fromJSON(needs.hooks.outputs.types) }}
     env:
       CMAKE_ARGS: ${{ inputs.cmake-args }}
     steps:
@@ -151,8 +118,8 @@ jobs:
 
   readme:
     name: readme
-    needs: list
-    if: needs.list.outputs.readme == 'true'
+    needs: hooks
+    if: ${{ !cancelled() && needs.hooks.outputs.readme == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

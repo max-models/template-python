@@ -22,7 +22,7 @@ on:
         value: ${{ jobs.plan.outputs.level }}
       touched:
         description: >-
-          "true" if a pull request changes one of the paths, and on every full run
+          "true" if a pull request or a push changes one of the paths, and on every full run
         value: ${{ jobs.plan.outputs.touched }}
 
 permissions:
@@ -38,7 +38,7 @@ jobs:
       touched: ${{ steps.plan.outputs.touched }}
     steps:
       - uses: actions/checkout@v7
-        if: inputs.paths != '' && github.event_name == 'pull_request'
+        if: inputs.paths != '' && contains(fromJSON('["pull_request", "push"]'), github.event_name)
         with:
           fetch-depth: 2 # the merge commit and its parents: HEAD^1 is the base branch
 
@@ -52,6 +52,8 @@ jobs:
           # owner/repo/.github/workflows/<file>@<ref> of the calling workflow
           WORKFLOW_REF: ${{ github.workflow_ref }}
           PATHS: ${{ inputs.paths }}
+          # the commit that the branch was on before a push
+          BEFORE: ${{ github.event.before }}
         run: |
           level=light
           case "$EVENT" in
@@ -76,8 +78,13 @@ jobs:
           touched=false
           if [ "$level" = full ]; then
             touched=true
-          elif [ "$EVENT" = pull_request ] && [ -n "$PATHS" ]; then
+          elif [ -n "$PATHS" ]; then
+            base=HEAD^1
+            if [ "$EVENT" = push ]; then
+              base=$BEFORE
+              git fetch --quiet --depth=1 origin "$BEFORE" || true # gone: the diff fails, so touched
+            fi
             set -f # git expands the pathspecs, not the shell
-            git diff --quiet HEAD^1 HEAD -- $PATHS || touched=true
+            git diff --quiet "$base" HEAD -- $PATHS || touched=true
           fi
           { echo "level=$level"; echo "touched=$touched"; } | tee -a "$GITHUB_OUTPUT"
