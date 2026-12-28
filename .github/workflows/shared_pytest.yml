@@ -35,9 +35,11 @@ on:
         type: string
         default: ""
       workers:
-        description: The number of pytest-xdist workers
+        description: >-
+          The number of pytest-xdist workers. "auto" counts the physical cores where psutil is
+          installed, half of what the runner has
         type: string
-        default: auto
+        default: logical
       pytest-args:
         description: More arguments of pytest
         type: string
